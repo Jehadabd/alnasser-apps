@@ -1,10 +1,12 @@
 {
-  "title": "تطبيقات الناصر",
+  "title": "الناصر",
   "owner": "الناصر",
   "about": "برامج محاسبة وإدارة محلات، تعمل على الحاسبة والهاتف بدون إنترنت.",
   "repo": "Jehadabd/alnasser-apps",
   "contact": {
     "whatsapp": "",
-    "phone": ""
-  }
+    "phone": "",
+    "instagram": "alnasser.iq1"
+  },
+  "url": "https://jehadabd.github.io/alnasser-apps/"
 }

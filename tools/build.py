@@ -43,6 +43,8 @@ RE_VERSION = re.compile(r"^\d+(\.\d+){0,3}([-+][0-9A-Za-z.]{1,20})?$")
 RE_SHA = re.compile(r"^[0-9a-f]{64}$")
 RE_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 RE_REPO = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
+RE_INSTAGRAM = re.compile(r"^[A-Za-z0-9._]{1,30}$")
+COLORS = {"orange", "violet", "navy", "teal", "plum", "gold"}
 RE_PHONE = re.compile(r"^\+?[0-9]{6,15}$")
 
 MONTHS = ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول",
@@ -116,6 +118,11 @@ class App:
     shots: list[dict]
     releases: list[Release]
     videos: list[dict] = field(default_factory=list)
+    headline: str = ""
+    demo: dict | None = None
+    chapters: list[dict] = field(default_factory=list)
+    groups: list[dict] = field(default_factory=list)
+    faq: list[dict] = field(default_factory=list)
     icon_path: str | None = None
 
     def latest(self, platform: str) -> Release | None:
@@ -178,6 +185,20 @@ def load_releases(app_dir: Path, app_id: str, repo: str) -> list[Release]:
     return out
 
 
+def load_demo(d, where: str) -> dict | None:
+    """تجربة الفاتورة في الواجهة: أربع مواد كحد أقصى بأرقام مثال (أعداد صحيحة موجبة)."""
+    if not d:
+        return None
+    try:
+        items = [{"name": str(i["name"]).strip(), **{k: int(i[k]) for k in ("price", "cost", "stock")}} for i in d["items"]]
+        out = {"items": items, "customer": str(d["customer"]).strip(), **{k: int(d[k]) for k in ("debt", "cash", "profit")}}
+    except (KeyError, TypeError, ValueError) as ex:
+        fail(f"{where}: demo ناقص أو غير صالح ({ex})")
+    if not 2 <= len(items) <= 4:
+        fail(f"{where}: demo يحتاج من مادتين إلى أربع")
+    return out
+
+
 def load_app(app_dir: Path, repo: str) -> App:
     app_id = app_dir.name
     if not RE_ID.match(app_id):
@@ -234,7 +255,27 @@ def load_app(app_dir: Path, repo: str) -> App:
             # windows-… يظهر في خطوات ويندوز، android-… في خطوات أندرويد، غيرهما فيديو عام
             plat = next((k for k in PLATFORMS if p.name.lower().startswith(k + "-")), "")
             videos.append({"src": p, "caption": str(vcaps.get(p.name, "")).strip(), "platform": plat})
+    names = {s["src"].name for s in shots}
+    chapters = []
+    for i, c in enumerate(d.get("chapters", []) or []):
+        w = f"{where}: chapters رقم {i + 1}"
+        cs = text_list(c.get("shots"), w)
+        for n in cs:
+            if n not in names:
+                fail(f"{w}: اللقطة «{n}» غير موجودة في مجلد screenshots")
+        if c.get("color") not in COLORS:
+            fail(f"{w}: color يجب أن يكون واحداً من {sorted(COLORS)}")
+        chapters.append({"title": str(c.get("title", "")).strip(), "text": str(c.get("text", "")).strip(), "shots": cs[:2],
+                         "color": c["color"], "size": "wide" if c.get("size") == "wide" else "tall"})
+    groups = [{"title": str(g.get("title", "")).strip(), "items": text_list(g.get("items"), where + " groups")}
+              for g in d.get("groups", []) or []]
+    faq = [{"q": str(f.get("q", "")).strip(), "a": str(f.get("a", "")).strip()} for f in d.get("faq", []) or []]
     return App(
+        headline=str(d.get("headline", "")).strip(),
+        demo=load_demo(d.get("demo"), where),
+        chapters=chapters,
+        groups=groups,
+        faq=faq,
         videos=videos,
         id=app_id,
         name=name,
@@ -279,8 +320,16 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';
        "base-uri 'none'; form-action 'none'; upgrade-insecure-requests")
 
 
-def page(title: str, body: str, depth: int, site: dict, desc: str = "") -> str:
+def page(title: str, body: str, depth: int, site: dict, desc: str = "", nav: str = "") -> str:
     up = "../" * depth
+    desc = desc or site["about"]
+    og = ""
+    if site.get("url"):
+        og = (f'<meta property="og:type" content="website">\n<meta property="og:locale" content="ar_IQ">\n'
+              f'<meta property="og:title" content="{e(title)}">\n<meta property="og:description" content="{e(desc)}">\n'
+              f'<meta property="og:image" content="{e(site["url"])}assets/share.jpg">\n'
+              f'<meta name="twitter:card" content="summary_large_image">\n')
+    logo = f'<img src="{up}assets/logo.webp" width="40" height="40" alt="">' if site.get("logo") else ""
     return f"""<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -289,8 +338,10 @@ def page(title: str, body: str, depth: int, site: dict, desc: str = "") -> str:
 <meta http-equiv="Content-Security-Policy" content="{CSP}">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
+<meta name="theme-color" content="#0B3468">
 <title>{e(title)}</title>
-<meta name="description" content="{e(desc or site['about'])}">
+<meta name="description" content="{e(desc)}">
+{og}<link rel="preload" href="{up}assets/fonts/Cairo-VF.woff" as="font" type="font/woff" crossorigin>
 <link rel="stylesheet" href="{up}assets/style.css">
 <link rel="icon" href="{up}assets/favicon.png">
 <script src="{up}assets/site.js" defer></script>
@@ -299,7 +350,8 @@ def page(title: str, body: str, depth: int, site: dict, desc: str = "") -> str:
 <a class="skip" href="#main">تخطَّ إلى المحتوى</a>
 <header class="top">
   <div class="wrap top-in">
-    <a class="brand" href="{up}index.html">{e(site['title'])}</a>
+    <a class="brand" href="{up}index.html">{logo}<span>{e(site['title'])}</span></a>
+    {nav}
     {contact_links(site, "top-contact")}
   </div>
 </header>
@@ -308,13 +360,21 @@ def page(title: str, body: str, depth: int, site: dict, desc: str = "") -> str:
 </main>
 <footer class="foot">
   <div class="wrap foot-in">
-    <p>{e(site['owner'])} — هذا هو الموقع الرسمي الوحيد لتنزيل تطبيقاتنا. لا ترسل لأحد كلمة سر أو رمز تحقق باسمنا.</p>
-    <p><a href="{up}security.html">كيف نحمي ملفات التنزيل</a></p>
+    <p>هذا هو الموقع الرسمي الوحيد لتنزيل برنامج {e(site['owner'])}. لا ترسل لأحد كلمة سر أو رمز تحقق باسمنا.</p>
+    <nav aria-label="روابط أسفل الصفحة"><a href="{up}security.html">كيف نحمي ملفات التنزيل</a>{instagram_link(site)}</nav>
   </div>
 </footer>
 </body>
 </html>
 """
+
+
+def instagram_link(site: dict, cls: str = "", text: str = "إنستغرام") -> str:
+    ig = (site.get("contact") or {}).get("instagram", "")
+    if not ig:
+        return ""
+    c = f' class="{cls}"' if cls else ""
+    return f'<a{c} href="https://www.instagram.com/{e(ig)}/" rel="noopener noreferrer">{e(text)}</a>'
 
 
 def contact_links(site: dict, cls: str) -> str:
@@ -326,15 +386,67 @@ def contact_links(site: dict, cls: str) -> str:
     ph = c.get("phone", "")
     if ph:
         links.append(f'<a href="tel:{e(ph)}" dir="ltr">{e(ph)}</a>')
+    if c.get("instagram"):
+        links.append(instagram_link(site, text="راسلنا"))
     return f'<nav class="{cls}" aria-label="تواصل">{"".join(links)}</nav>' if links else ""
 
 
-def shot_frame(img: dict | None, up: str, cls: str = "") -> str:
-    if not img:
+def money(n: int) -> str:
+    return f"{n:,}"
+
+
+def demo_block(app: App) -> str:
+    """فاتورة تُجرَّب داخل الصفحة. بلا جافاسكربت تبقى مثالاً ثابتاً صحيح الأرقام."""
+    d = app.demo
+    if not d:
         return ""
-    return (f'<figure class="frame {cls}"><span class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></span>'
-            f'<img src="{up}{e(img["path"])}" width="{img["w"]}" height="{img["h"]}" alt="{e(img["caption"] or "لقطة من التطبيق")}"'
-            f' loading="eager"></figure>')
+    cart = [(d["items"][0], 1), (d["items"][1], 4)]
+    total = sum(i["price"] * q for i, q in cart)
+    items = "".join(
+        f'<li><button type="button" disabled data-name="{e(i["name"])}" data-price="{i["price"]}" data-cost="{i["cost"]}" data-stock="{i["stock"]}">'
+        f'<strong>{e(i["name"])}</strong><span class="price">{money(i["price"])}</span>'
+        f'<span class="stock">في المخزن <b>{i["stock"]}</b></span></button></li>' for i in d["items"])
+    lines = "".join(f'<li><span>{e(i["name"])}</span><span class="qty" dir="ltr">×{q}</span><b>{money(i["price"] * q)}</b></li>' for i, q in cart)
+    return f"""
+<div class="try" data-demo>
+  <div class="try-pick">
+    <p class="try-ask" id="try-ask">جرّبها: اضغط مادة لتدخل الفاتورة</p>
+    <ul class="try-items" aria-labelledby="try-ask">{items}</ul>
+  </div>
+  <div class="receipt">
+    <p class="receipt-head">فاتورة بيع</p>
+    <ul class="receipt-lines" aria-live="polite">{lines}</ul>
+    <p class="receipt-total"><span>المجموع</span><b>{money(total)}</b></p>
+    <div class="pay" role="group" aria-label="طريقة الدفع">
+      <button type="button" data-pay="cash" aria-pressed="true" disabled>نقد</button>
+      <button type="button" data-pay="debt" aria-pressed="false" disabled>دين على {e(d["customer"])}</button>
+    </div>
+    <button type="button" class="save" disabled>احفظ الفاتورة</button>
+  </div>
+</div>"""
+
+
+def books_strip(app: App) -> str:
+    d = app.demo
+    if not d:
+        return ""
+    cells = [("cash", "الصندوق اليوم", d["cash"]), ("debt", f'دين {d["customer"]}', d["debt"]), ("profit", "ربح اليوم", d["profit"])]
+    body = "".join(f'<div data-book="{k}" data-value="{v}"><dt>{e(t)}</dt><dd><b>{money(v)}</b> <span>دينار</span><i aria-hidden="true"></i></dd></div>'
+                   for k, t, v in cells)
+    return (f'<div class="wrap books-wrap"><dl class="books" aria-live="polite">{body}</dl>'
+            f'<p class="books-note">أرقام مثال داخل الصفحة، لا تُحفظ ولا تُرسل.</p></div>')
+
+
+def shot_img(img: dict, up: str, cls: str = "") -> str:
+    return (f'<img class="{cls}" src="{up}{e(img["path"])}" width="{img["w"]}" height="{img["h"]}"'
+            f' alt="{e(img["caption"] or "لقطة من البرنامج")}" loading="lazy">')
+
+
+def chapter(c: dict, by_name: dict, up: str) -> str:
+    pics = "".join(shot_img(by_name[n], up, "main" if i == 0 else "over") for i, n in enumerate(c["shots"]))
+    two = " two" if len(c["shots"]) > 1 else ""
+    return (f'<article class="chap chap-{c["size"]} c-{c["color"]}{two}"><div class="chap-text"><h2>{e(c["title"])}</h2><p>{e(c["text"])}</p></div>'
+            f'<div class="peek">{pics}</div></article>')
 
 
 def download_button(app: App, plat: str, up: str) -> str:
@@ -342,7 +454,7 @@ def download_button(app: App, plat: str, up: str) -> str:
     if not r:
         return ""
     return (f'<a class="btn btn-{plat}" href="{e(r.url)}" data-platform="{plat}" rel="noopener noreferrer">'
-            f'تنزيل ل{PLATFORMS[plat]["label"]}<small>الإصدار {e(r.version)} — {human_size(r.size)}</small></a>')
+            f'نزّل ل{PLATFORMS[plat]["label"]}<small>الإصدار {e(r.version)}، {human_size(r.size)}</small></a>')
 
 
 def voucher(app: App, plat: str) -> str:
@@ -356,7 +468,6 @@ def voucher(app: App, plat: str) -> str:
 <section class="voucher" data-platform="{plat}" aria-labelledby="v-{plat}">
   <div class="voucher-head">
     <h3 id="v-{plat}">نسخة {PLATFORMS[plat]['label']}</h3>
-    <span class="seal" aria-hidden="true">أصلي</span>
   </div>
   <dl class="voucher-rows">
     <div><dt>الإصدار</dt><dd dir="ltr">{e(r.version)}</dd></div>
@@ -371,7 +482,7 @@ def voucher(app: App, plat: str) -> str:
     <button type="button" class="copy" data-copy="h-{plat}" hidden>نسخ البصمة</button>
   </div>
   {f'<ul class="voucher-notes" aria-label="الجديد في هذا الإصدار">{notes}</ul>' if notes else ''}
-  <a class="btn btn-{plat} voucher-btn" href="{e(r.url)}" rel="noopener noreferrer">تنزيل الملف</a>
+  <a class="btn btn-{plat} voucher-btn" href="{e(r.url)}" rel="noopener noreferrer">نزّل ل{PLATFORMS[plat]['label']}</a>
 </section>"""
 
 
@@ -380,24 +491,24 @@ def verify_steps(app: App) -> str:
     if app.latest("windows"):
         r = app.latest("windows")
         parts.append(f"""
-<div class="verify-block">
-  <h3>على ويندوز</h3>
+<details class="steps" data-platform="windows">
+  <summary>على ويندوز</summary>
   <ol>
     <li>افتح مجلد التنزيلات، واضغط بالزر الأيمن في مكان فارغ ثم «فتح في Terminal» (أو PowerShell).</li>
     <li>اكتب الأمر التالي واضغط Enter:<pre dir="ltr"><code>Get-FileHash .\\{e(r.file)} -Algorithm SHA256</code></pre></li>
     <li>قارن الرقم الذي يظهر بالبصمة أعلاه. إن اختلف حرف واحد فلا تشغّل الملف واحذفه.</li>
   </ol>
-</div>""")
+</details>""")
     if app.latest("android"):
         parts.append("""
-<div class="verify-block">
-  <h3>على أندرويد</h3>
+<details class="steps" data-platform="android">
+  <summary>على أندرويد</summary>
   <ol>
     <li>نزّل الملف من هذه الصفحة فقط، لا من رابط أُرسل إليك في مجموعة أو من شخص لا تعرفه.</li>
     <li>عند التثبيت سيطلب الهاتف السماح بالتثبيت من «مصادر غير معروفة» للمتصفح: اسمح به لهذا التثبيت ثم أعد إغلاقه من الإعدادات.</li>
     <li>إن ظهر لك أن التطبيق «مثبّت بتوقيع مختلف» عند التحديث فلا تكمل وتواصل معنا: هذا يعني أن الملف ليس منا.</li>
   </ol>
-</div>""")
+</details>""")
     return "".join(parts)
 
 
@@ -415,55 +526,41 @@ def install_steps(app: App, up: str) -> str:
         vids = "".join(video_tag(v, up) for v in app.videos if v["platform"] == "windows")
         is_zip = w.file.lower().endswith(".zip")
         parts.append(f"""
-<div class="verify-block install-block">
-  <h3>على ويندوز</h3>
+<details class="steps" data-platform="windows" open>
+  <summary>على ويندوز</summary>
   {vids}
   <ol>
-    <li>اضغط زر «تنزيل لويندوز» أعلاه{"، فيُنزَّل ملف مضغوط (zip)" if is_zip else ""}.</li>
+    <li>اضغط زر «نزّل لويندوز» أعلاه{"، فيُنزَّل ملف مضغوط (zip)" if is_zip else ""}.</li>
     {"" if is_zip else "<li>قد يحذّرك المتصفح (Edge) أن الملف «غير شائع». مرّر الفأرة على التحذير في قائمة التنزيلات، واضغط <b>⋯</b> ثم <b>الاحتفاظ (Keep)</b>. إن ظهرت رسالة ثانية فاضغط <b>إظهار المزيد</b> ثم <b>الاحتفاظ على أي حال</b>.</li>"}
     {f'<li>افتح مجلد التنزيلات، واضغط بالزر الأيمن على <code dir="ltr">{e(w.file)}</code> ثم <b>استخراج الكل (Extract All)</b> ثم <b>استخراج</b>. يُفتح مجلد فيه البرنامج وملف «طريقة التثبيت».</li><li>افتح ملف البرنامج <code dir="ltr">{e(w.file[:-4])}.exe</code> داخل المجلد. لا تشغّله من داخل الملف المضغوط دون استخراج.</li>' if is_zip else f'<li>افتح الملف <code dir="ltr">{e(w.file)}</code> من مجلد التنزيلات.</li>'}
     <li>ستظهر شاشة زرقاء «Windows protected your PC». اضغط <b>مزيد من المعلومات (More info)</b> ثم <b>التشغيل على أي حال (Run anyway)</b>.</li>
     <li>اضغط <b>نعم</b> عند سؤال الصلاحيات، ثم <b>التالي</b> حتى <b>تثبيت</b> ثم <b>إنهاء</b>.</li>
     <li>شغّل البرنامج من سطح المكتب، وسجّل الدخول باسم حساب الترخيص وكلمة سره.</li>
   </ol>
-</div>""")
+</details>""")
     a = app.latest("android")
     if a:
         vids = "".join(video_tag(v, up) for v in app.videos if v["platform"] == "android")
         parts.append(f"""
-<div class="verify-block install-block">
-  <h3>على أندرويد</h3>
+<details class="steps" data-platform="android" open>
+  <summary>على أندرويد</summary>
   {vids}
   <ol>
-    <li>افتح هذه الصفحة من متصفح الهاتف (Chrome) واضغط «تنزيل لأندرويد». الحجم {human_size(a.size)}، فالأفضل على الواي فاي.</li>
+    <li>افتح هذه الصفحة من متصفح الهاتف (Chrome) واضغط «نزّل لأندرويد». الحجم {human_size(a.size)}، فالأفضل على الواي فاي.</li>
     <li>إن قال المتصفح إن الملف «قد يكون ضاراً» فاضغط <b>تنزيل على أي حال</b>.</li>
     <li>افتح الملف من الإشعار أو من «التنزيلات».</li>
     <li>أول مرة يقول الهاتف إن التثبيت من هذا المصدر غير مسموح: اضغط <b>الإعدادات</b>، وفعّل <b>السماح من هذا المصدر</b>، ثم ارجع.</li>
     <li>اضغط <b>تثبيت</b>. إن ظهر تحذير Play Protect فاختر <b>مزيد من التفاصيل</b> ثم <b>التثبيت على أي حال</b>.</li>
     <li>افتح التطبيق وسجّل الدخول باسم حساب الترخيص وكلمة سره.</li>
   </ol>
-</div>""")
+</details>""")
     return "".join(parts)
 
 
 def app_page(app: App, site: dict, imgs: list[dict]) -> str:
+    """صفحة التنزيل: الملفات وبصماتها وخطوات التثبيت والتحقق. التعريف بالبرنامج في الصفحة الرئيسية."""
     up = "../../"
-    hero_img = imgs[0] if imgs else None
     buttons = "".join(download_button(app, p, up) for p in app.platforms)
-    desc = "".join(f"<p>{e(p)}</p>" for p in app.description)
-    def feat(f: dict) -> str:
-        extra = "<span>" + e(f["text"]) + "</span>" if f["text"] else ""
-        return "<li><strong>" + e(f["title"]) + "</strong>" + extra + "</li>"
-
-    def shot(i: dict) -> str:
-        alt = e(i["caption"] or "لقطة من التطبيق")
-        cap = "<figcaption>" + e(i["caption"]) + "</figcaption>" if i["caption"] else ""
-        src = up + e(i["path"])
-        return (f'<figure class="shot"><a href="{src}"><img src="{src}" width="{i["w"]}" height="{i["h"]}"'
-                f' alt="{alt}" loading="lazy"></a>{cap}</figure>')
-
-    feats = "".join(feat(f) for f in app.features)
-    gallery = "".join(shot(i) for i in imgs)
     older_rows = []
     for r in sorted(app.releases, key=lambda r: vkey(r.version), reverse=True):
         if app.latest(r.platform) is r:
@@ -474,76 +571,87 @@ def app_page(app: App, site: dict, imgs: list[dict]) -> str:
             f'<td><a href="{e(r.url)}" rel="noopener noreferrer">تنزيل</a></td></tr>')
     no_release = '<p class="empty">لم يُنشر ملف لهذا التطبيق بعد. تواصل معنا لنرسل لك موعد النشر.</p>'
     body = f"""
-<section class="hero">
-  <div class="wrap hero-in">
-    <div class="hero-text">
-      {f'<img class="app-icon" src="{up}{e(app.icon_path)}" width="72" height="72" alt="">' if app.icon_path else ''}
-      <h1 class="display">{e(app.name)}</h1>
-      {f'<p class="lede">{e(app.tagline)}</p>' if app.tagline else ''}
+<section class="band">
+  <div class="wrap band-in">
+    {f'<img class="app-icon" src="{up}{e(app.icon_path)}" width="112" height="112" alt="">' if app.icon_path else ''}
+    <div>
+      <h1>نزّل {e(app.name)}</h1>
       <div class="btns">{buttons or no_release}</div>
-      {'<p class="how"><a href="#install">كيف أثبّت البرنامج؟</a></p>' if app.platforms else ''}
+      {'<p class="how"><a href="#install">خطوات التثبيت</a></p>' if app.platforms else ''}
     </div>
-    {shot_frame(hero_img, up, "hero-shot")}
   </div>
 </section>
-{f'<section class="wrap block"><h2>لقطات من التطبيق</h2><div class="gallery">{gallery}</div></section>' if len(imgs) > 1 else ''}
-{f'<section class="wrap block prose">{desc}</section>' if desc else ''}
-{f'<section class="wrap block"><h2>ماذا يقدّم</h2><ul class="features">{feats}</ul></section>' if feats else ''}
-{f'''<section class="wrap block" id="download"><h2>التنزيل</h2>
-<p class="muted">كل ملف هنا رُفع منا مباشرة، ومعه بصمته. البصمة تتغيّر كلياً لو تغيّر بايت واحد في الملف.</p>
-<div class="vouchers">{"".join(voucher(app, p) for p in app.platforms)}</div></section>''' if app.platforms else ''}
 {f'''<section class="wrap block" id="install"><h2>كيف أثبّت البرنامج؟</h2>
-<p class="muted">ستظهر لك تحذيرات من ويندوز أو الهاتف: هذا متوقع لأي برنامج يُنزَّل من خارج المتجر، وليس لأن في الملف شيئاً. لكن نزّله من هذه الصفحة فقط، وطابق بصمته (الخطوات أسفل).</p>
+<p class="intro">ستظهر لك تحذيرات من ويندوز أو الهاتف: هذا متوقع لأي برنامج يُنزَّل من خارج المتجر، وليس لأن في الملف شيئاً. لكن نزّله من هذه الصفحة فقط، وطابق بصمته (الخطوات أسفل).</p>
 {"".join(video_tag(v, up) for v in app.videos if not v["platform"])}
-<div class="verify">{install_steps(app, up)}</div></section>''' if app.platforms else ''}
-{f'<section class="wrap block"><h2>تأكّد أن الملف أصلي</h2><div class="verify">{verify_steps(app)}</div></section>' if app.platforms else ''}
+<div class="pair">{install_steps(app, up)}</div></section>''' if app.platforms else ''}
+{f'''<section class="wrap block" id="download"><h2>الملفات وبصماتها</h2>
+<p class="intro">كل ملف هنا رُفع منا مباشرة، ومعه بصمته. البصمة تتغيّر كلياً لو تغيّر بايت واحد في الملف.</p>
+<div class="pair">{"".join(voucher(app, p) for p in app.platforms)}</div></section>''' if app.platforms else ''}
+{f'<section class="wrap block"><h2>تأكّد أن الملف أصلي</h2><div class="pair">{verify_steps(app)}</div></section>' if app.platforms else ''}
 {f'<section class="wrap block"><h2>إصدارات سابقة</h2><div class="table-wrap"><table class="older"><thead><tr><th>المنصة</th><th>الإصدار</th><th>التاريخ</th><th>البصمة</th><th></th></tr></thead><tbody>{"".join(older_rows)}</tbody></table></div></section>' if older_rows else ''}
 """
-    return page(f"{app.name} — {site['title']}", body, 2, site, app.tagline)
+    return page(f"نزّل {app.name}", body, 2, site, app.tagline)
 
 
-def index_page(apps: list[App], site: dict, cover: dict[str, dict | None]) -> str:
+def index_page(apps: list[App], site: dict, shots: dict[str, list[dict]]) -> str:
     up = ""
     if not apps:
         body = '<section class="wrap block"><p class="empty">لا تطبيقات منشورة بعد.</p></section>'
         return page(site["title"], body, 0, site)
     first, rest = apps[0], apps[1:]
+    by_name = {i["name"]: i for i in shots.get(first.id, [])}
     buttons = "".join(download_button(first, p, up) for p in first.platforms)
-    hero = f"""
-<section class="hero">
+    dl = f"apps/{e(first.id)}/index.html"
+    # كل جملة من العنوان على سطر
+    headline = " ".join(f"<span>{e(x)}</span>" for x in re.split(r"(?<=[.!؟]) ", first.headline or first.name))
+    nav = (f'<nav class="top-nav" aria-label="أقسام الصفحة">{"<a href=\"#features\">المزايا</a>" if first.chapters else ""}'
+           f'{"<a href=\"#all\">كل ما فيه</a>" if first.groups else ""}{"<a href=\"#faq\">أسئلة</a>" if first.faq else ""}<a href="{dl}">التنزيل</a></nav>')
+    body = f"""
+<section class="hero{' has-books' if first.demo else ''}">
   <div class="wrap hero-in">
     <div class="hero-text">
-      <p class="kicker">{e(site['about'])}</p>
-      <h1 class="display">{e(first.name)}</h1>
+      <h1>{headline}</h1>
       {f'<p class="lede">{e(first.tagline)}</p>' if first.tagline else ''}
-      <div class="btns">{buttons}<a class="btn btn-quiet" href="apps/{e(first.id)}/index.html">التفاصيل واللقطات</a></div>
+      <div class="btns">{buttons}</div>
+      {f'<p class="how"><a href="{dl}#install">خطوات التثبيت</a></p>' if first.platforms else ''}
     </div>
-    {shot_frame(cover.get(first.id), up, "hero-shot")}
+    {demo_block(first)}
   </div>
-</section>"""
-    rows = ""
-    for a in rest:
-        img = cover.get(a.id)
-        plats = "، ".join(PLATFORMS[p]["label"] for p in a.platforms) or "قريباً"
-        rows += f"""
-<li class="app-row">
-  <a href="apps/{e(a.id)}/index.html">
-    {f'<img src="{e(img["path"])}" width="{img["w"]}" height="{img["h"]}" alt="" loading="lazy">' if img else '<span class="noimg" aria-hidden="true"></span>'}
-    <span class="app-row-text"><strong>{e(a.name)}</strong>{f'<span>{e(a.tagline)}</span>' if a.tagline else ''}<em>{plats}</em></span>
-  </a>
-</li>"""
-    others = f'<section class="wrap block"><h2>تطبيقات أخرى</h2><ul class="app-list">{rows}</ul></section>' if rest else ""
-    return page(site["title"], hero + others, 0, site)
+</section>
+{books_strip(first)}"""
+    if first.chapters:
+        body += f'\n<section class="wrap chaps" id="features" aria-label="المزايا">{"".join(chapter(c, by_name, up) for c in first.chapters)}</section>'
+    if first.groups:
+        rows = "".join(f'<div><dt>{e(g["title"])}</dt>{"".join(f"<dd>{e(x)}</dd>" for x in g["items"])}</div>' for g in first.groups)
+        body += f'\n<section class="wrap block" id="all"><h2>كل ما فيه</h2><dl class="ledger">{rows}</dl></section>'
+    if first.faq:
+        qs = "".join(f'<details><summary>{e(f["q"])}</summary><p>{e(f["a"])}</p></details>' for f in first.faq)
+        body += f'\n<section class="wrap block faq" id="faq"><h2>قبل أن تنزّله</h2><div>{qs}</div></section>'
+    if rest:
+        rows = ""
+        for a in rest:
+            img = (shots.get(a.id) or [None])[0]
+            plats = "، ".join(PLATFORMS[p]["label"] for p in a.platforms) or "قريباً"
+            pic = shot_img(img, up) if img else '<span class="noimg" aria-hidden="true"></span>'
+            tag = f"<span>{e(a.tagline)}</span>" if a.tagline else ""
+            rows += (f'<li class="app-row"><a href="apps/{e(a.id)}/index.html">{pic}'
+                     f'<span class="app-row-text"><strong>{e(a.name)}</strong>{tag}<em>{plats}</em></span></a></li>')
+        body += f'\n<section class="wrap block"><h2>تطبيقات أخرى</h2><ul class="app-list">{rows}</ul></section>'
+    if first.platforms:
+        ask = instagram_link(site, "btn btn-line", "راسلنا على إنستغرام")
+        body += f'\n<section class="end"><div class="wrap end-in"><h2>الدفتر لا يجمع وحده.</h2><div class="btns">{buttons}{ask}</div></div></section>'
+    return page(f"{first.name}: كاشير وديون ومخزن وأرباح", body, 0, site, first.tagline, nav)
 
 
 def security_page(site: dict, repo: str) -> str:
     body = f"""
-<section class="wrap block prose narrow">
-<h1 class="display small">كيف نحمي ملفات التنزيل</h1>
+<section class="wrap block prose">
+<h1>كيف نحمي ملفات التنزيل</h1>
 <p>هذا الموقع صفحات ثابتة فقط: لا حسابات، ولا كلمات سر، ولا نماذج تُرسل بياناتك، ولا إعلانات ولا أدوات تتبّع. لا نجمع منك أي معلومة.</p>
 <p>ملفات التطبيقات محفوظة في صفحة الإصدارات على GitHub، ولكل ملف بصمة SHA-256 منشورة بجانبه. البصمة تُحسب على حاسبتنا قبل الرفع، ويتحقق الموقع منها مرة أخرى عند كل نشر.</p>
 <p>إن وصلك ملف لتطبيقاتنا من أي مكان آخر، أو طلب منك أحد كلمة سر أو رمز تحقق باسمنا، فلا تثق به وتواصل معنا.</p>
-<p>وجدت مشكلة أمنية؟ راسلنا عبر واتساب أو الهاتف في أعلى الصفحة.</p>
+<p>وجدت مشكلة أمنية؟ راسلنا من الرابط في أعلى الصفحة.</p>
 <p class="muted" dir="ltr">github.com/{e(repo)}</p>
 </section>"""
     return page(f"الأمان — {site['title']}", body, 0, site)
@@ -579,6 +687,10 @@ def build(verify: bool) -> None:
     for k in ("whatsapp", "phone"):
         if c.get(k) and not RE_PHONE.match(str(c[k])):
             fail(f"site.json: contact.{k} يجب أن يكون أرقاماً فقط مع + اختيارية")
+    if c.get("instagram") and not RE_INSTAGRAM.match(str(c["instagram"])):
+        fail("site.json: contact.instagram يجب أن يكون اسم الحساب فقط بلا رابط")
+    if site.get("url") and not re.match(r"^https://[A-Za-z0-9./-]+/$", site["url"]):
+        fail("site.json: url يجب أن يبدأ بـ https:// وينتهي بـ /")
     site["contact"] = c
 
     apps = [load_app(d, repo) for d in sorted(APPS.iterdir()) if d.is_dir() and not d.name.startswith((".", "_"))]
@@ -591,13 +703,18 @@ def build(verify: bool) -> None:
     shutil.copytree(ASSETS, DIST / "assets")
     (DIST / ".nojekyll").write_text("", encoding="utf-8")
 
-    cover: dict[str, dict | None] = {}
+    logo_src = next((APPS / a.id / a.icon for a in apps if a.icon), None)
+    if logo_src:
+        process_image(logo_src, DIST / "assets", "logo", 96)
+        site["logo"] = True
+
+    shots: dict[str, list[dict]] = {}
     for a in apps:
         out = DIST / "apps" / a.id
         imgs = []
         for i, s in enumerate(a.shots):
             name, w, h = process_image(s["src"], out / "shots", f"{i + 1:02d}", 1600)
-            imgs.append({"path": f"apps/{a.id}/shots/{name}", "w": w, "h": h, "caption": s["caption"]})
+            imgs.append({"path": f"apps/{a.id}/shots/{name}", "w": w, "h": h, "caption": s["caption"], "name": s["src"].name})
         for v in a.videos:
             (out / "videos").mkdir(parents=True, exist_ok=True)
             shutil.copyfile(v["src"], out / "videos" / v["src"].name)
@@ -605,14 +722,14 @@ def build(verify: bool) -> None:
         if a.icon:
             name, _, _ = process_image(APPS / a.id / a.icon, out, "icon", 256)
             a.icon_path = f"apps/{a.id}/{name}"
-        cover[a.id] = imgs[0] if imgs else None
+        shots[a.id] = imgs
         (out / "index.html").write_text(app_page(a, site, imgs), encoding="utf-8")
 
-    (DIST / "index.html").write_text(index_page(apps, site, cover), encoding="utf-8")
+    (DIST / "index.html").write_text(index_page(apps, site, shots), encoding="utf-8")
     (DIST / "security.html").write_text(security_page(site, repo), encoding="utf-8")
     # صفحة 404 تُعرض على أي عمق، فروابطها مطلقة من جذر الموقع (/<اسم المستودع>/ على github.io)
     base = site.get("base_path") or ("/" if repo.split("/")[1].endswith(".github.io") else f"/{repo.split('/')[1]}/")
-    nf = page("الصفحة غير موجودة", '<section class="wrap block"><h1 class="display small">الصفحة غير موجودة</h1>'
+    nf = page("الصفحة غير موجودة", '<section class="wrap block"><h1>الصفحة غير موجودة</h1>'
               '<p><a href="index.html">ارجع إلى الصفحة الرئيسية</a></p></section>', 0, site)
     for attr in ('href="', 'src="'):
         for rel in ("assets/", "index.html", "security.html"):
