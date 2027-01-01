@@ -123,6 +123,7 @@ class App:
     chapters: list[dict] = field(default_factory=list)
     groups: list[dict] = field(default_factory=list)
     faq: list[dict] = field(default_factory=list)
+    plans: dict | None = None
     icon_path: str | None = None
 
     def latest(self, platform: str) -> Release | None:
@@ -197,6 +198,20 @@ def load_demo(d, where: str) -> dict | None:
     if not 2 <= len(items) <= 4:
         fail(f"{where}: demo يحتاج من مادتين إلى أربع")
     return out
+
+
+def load_plans(d, where: str) -> dict | None:
+    """باقات الاشتراك: كل باقة اسم وسعر شهري وسنوي وما تشمله."""
+    if not d:
+        return None
+    rows = []
+    for i, x in enumerate(d.get("items", [])):
+        row = {k: str(x.get(k, "")).strip() for k in ("name", "price", "unit", "year", "without")}
+        row["items"] = text_list(x.get("items"), f"{where}: plans رقم {i + 1}")
+        if not (row["name"] and row["price"] and row["unit"]):
+            fail(f"{where}: plans رقم {i + 1} ينقصها اسم أو سعر")
+        rows.append(row)
+    return {"note": str(d.get("note", "")).strip(), "items": rows}
 
 
 def load_app(app_dir: Path, repo: str) -> App:
@@ -276,6 +291,7 @@ def load_app(app_dir: Path, repo: str) -> App:
         chapters=chapters,
         groups=groups,
         faq=faq,
+        plans=load_plans(d.get("plans"), where),
         videos=videos,
         id=app_id,
         name=name,
@@ -558,17 +574,9 @@ def install_steps(app: App, up: str) -> str:
 
 
 def app_page(app: App, site: dict, imgs: list[dict]) -> str:
-    """صفحة التنزيل: الملفات وبصماتها وخطوات التثبيت والتحقق. التعريف بالبرنامج في الصفحة الرئيسية."""
+    """صفحة التنزيل: آخر نسخة وحدها (كل رفع جديد يحلّ محل ما قبله)، وبصماتها وخطوات التثبيت والتحقق. التعريف بالبرنامج في الصفحة الرئيسية."""
     up = "../../"
     buttons = "".join(download_button(app, p, up) for p in app.platforms)
-    older_rows = []
-    for r in sorted(app.releases, key=lambda r: vkey(r.version), reverse=True):
-        if app.latest(r.platform) is r:
-            continue
-        older_rows.append(
-            f'<tr><td>{PLATFORMS[r.platform]["label"]}</td><td dir="ltr">{e(r.version)}</td><td>{ar_date(r.date)}</td>'
-            f'<td><code dir="ltr" class="short-hash" title="{e(r.sha256)}">{e(r.sha256[:16])}…</code></td>'
-            f'<td><a href="{e(r.url)}" rel="noopener noreferrer">تنزيل</a></td></tr>')
     no_release = '<p class="empty">لم يُنشر ملف لهذا التطبيق بعد. تواصل معنا لنرسل لك موعد النشر.</p>'
     body = f"""
 <section class="band">
@@ -589,9 +597,19 @@ def app_page(app: App, site: dict, imgs: list[dict]) -> str:
 <p class="intro">كل ملف هنا رُفع منا مباشرة، ومعه بصمته. البصمة تتغيّر كلياً لو تغيّر بايت واحد في الملف.</p>
 <div class="pair">{"".join(voucher(app, p) for p in app.platforms)}</div></section>''' if app.platforms else ''}
 {f'<section class="wrap block"><h2>تأكّد أن الملف أصلي</h2><div class="pair">{verify_steps(app)}</div></section>' if app.platforms else ''}
-{f'<section class="wrap block"><h2>إصدارات سابقة</h2><div class="table-wrap"><table class="older"><thead><tr><th>المنصة</th><th>الإصدار</th><th>التاريخ</th><th>البصمة</th><th></th></tr></thead><tbody>{"".join(older_rows)}</tbody></table></div></section>' if older_rows else ''}
 """
     return page(f"نزّل {app.name}", body, 2, site, app.tagline)
+
+
+def plans_block(app: App) -> str:
+    if not app.plans:
+        return ""
+    cards = "".join(
+        f'<li><h3>{e(x["name"])}</h3><p class="plan-price"><b dir="ltr">{e(x["price"])}</b> <span>{e(x["unit"])}</span></p>'
+        f'<p class="plan-year">{e(x["year"])}</p><ul>{"".join(f"<li>{e(i)}</li>" for i in x["items"])}</ul>'
+        f'{f"""<p class="plan-no">{e(x["without"])}</p>""" if x["without"] else ""}</li>' for x in app.plans["items"])
+    return (f'\n<section class="wrap block" id="plans"><h2>الأسعار</h2><p class="intro">{e(app.plans["note"])}</p>'
+            f'<ul class="plans">{cards}</ul></section>')
 
 
 def index_page(apps: list[App], site: dict, shots: dict[str, list[dict]]) -> str:
@@ -606,7 +624,7 @@ def index_page(apps: list[App], site: dict, shots: dict[str, list[dict]]) -> str
     # كل جملة من العنوان على سطر
     headline = " ".join(f"<span>{e(x)}</span>" for x in re.split(r"(?<=[.!؟]) ", first.headline or first.name))
     nav = (f'<nav class="top-nav" aria-label="أقسام الصفحة">{"<a href=\"#features\">المزايا</a>" if first.chapters else ""}'
-           f'{"<a href=\"#all\">كل ما فيه</a>" if first.groups else ""}{"<a href=\"#faq\">أسئلة</a>" if first.faq else ""}<a href="{dl}">التنزيل</a></nav>')
+           f'{"<a href=\"#plans\">الأسعار</a>" if first.plans else ""}{"<a href=\"#all\">كل ما فيه</a>" if first.groups else ""}{"<a href=\"#faq\">أسئلة</a>" if first.faq else ""}<a href="{dl}">التنزيل</a></nav>')
     body = f"""
 <section class="hero{' has-books' if first.demo else ''}">
   <div class="wrap hero-in">
@@ -622,6 +640,7 @@ def index_page(apps: list[App], site: dict, shots: dict[str, list[dict]]) -> str
 {books_strip(first)}"""
     if first.chapters:
         body += f'\n<section class="wrap chaps" id="features" aria-label="المزايا">{"".join(chapter(c, by_name, up) for c in first.chapters)}</section>'
+    body += plans_block(first)
     if first.groups:
         rows = "".join(f'<div><dt>{e(g["title"])}</dt>{"".join(f"<dd>{e(x)}</dd>" for x in g["items"])}</div>' for g in first.groups)
         body += f'\n<section class="wrap block" id="all"><h2>كل ما فيه</h2><dl class="ledger">{rows}</dl></section>'

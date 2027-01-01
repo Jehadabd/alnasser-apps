@@ -179,6 +179,19 @@ code, pre { font-family: Consolas, "Cascadia Mono", "Courier New", monospace; }
 .ledger dd { margin: 0; padding-inline-end: 1.1rem; margin-inline-end: 1.1rem; border-inline-end: 2px solid var(--line); line-height: 1.5; }
 .ledger dd:last-child { border: 0; }
 
+/* ── الأسعار ── */
+.plans { list-style: none; margin: 1.6rem 0 0; padding: 0; display: grid; gap: 1.2rem; }
+.plans > li { background: var(--white); border: 1px solid var(--line); border-radius: 18px; padding: 1.5rem 1.6rem 1.7rem; }
+.plans h3 { margin: 0; font: 900 1.35rem/1.5 var(--display); color: var(--blue-2); }
+.plan-price { margin: .5rem 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; }
+.plan-price b { font: 900 2.7rem/1.2 var(--display); }
+.plan-price span { font-weight: 600; }
+.plan-year { margin: .1rem 0 1rem; padding-bottom: 1rem; border-bottom: 2px dashed var(--line); color: var(--ink-2); }
+.plans ul { margin: 0; padding-inline-start: 1.2rem; }
+.plans ul li { padding: .18rem 0; }
+.plans ul li::marker { color: var(--cash); }
+.plan-no { margin: .8rem 0 0; color: var(--debt); font-weight: 600; }
+
 /* ── الأسئلة ── */
 .faq { display: grid; gap: 1.6rem 4rem; }
 .faq details { border-bottom: 1px solid var(--line); }
@@ -229,11 +242,6 @@ main > .block:last-child { padding-bottom: clamp(4rem, 8vw, 6rem); }
 .voucher-notes { margin: 0 0 1rem; padding-inline-start: 1.2rem; }
 .voucher-btn { width: 100%; text-align: center; min-height: 3.2rem; }
 
-.table-wrap { overflow-x: auto; margin-top: 1.6rem; border: 1px solid var(--line); border-radius: 18px; background: var(--white); max-height: 26rem; }
-.older { width: 100%; border-collapse: collapse; }
-.older th, .older td { padding: .7rem 1.2rem; text-align: start; border-bottom: 1px solid var(--line); white-space: nowrap; }
-.older th { position: sticky; top: 0; background: var(--white); color: var(--ink-2); font-weight: 600; }
-.short-hash { font-size: .87rem; }
 
 .video { margin: 0 0 1rem; }
 .video video { display: block; width: 100%; max-height: 70vh; background: #000; border-radius: 10px; }
@@ -267,6 +275,7 @@ main > .block:last-child { padding-bottom: clamp(4rem, 8vw, 6rem); }
   .faq { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); }
   .faq h2 { position: sticky; top: 6rem; align-self: start; }
   .pair { grid-template-columns: 1fr 1fr; }
+  .plans { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (min-width: 1080px) { .hero-in { grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr); gap: 3rem; } }
 
